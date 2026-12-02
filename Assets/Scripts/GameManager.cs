@@ -75,7 +75,7 @@ public class GameManager : MonoBehaviour
 
         if (throwTimer >= maxThrowTime)
         {
-            Debug.LogWarning("Истекло максимальное время ожидания остановки. Бросок завершён.");
+            Debug.LogWarning("Время ожидания истекло.");
             FinishThrow();
             return;
         }
@@ -425,7 +425,5 @@ public class GameManager : MonoBehaviour
  
     if (hud != null)
         UpdateHUD();
-
-    Debug.Log("Мяч возвращён на исходную позицию. Счёт сохранён.");
     }
 }

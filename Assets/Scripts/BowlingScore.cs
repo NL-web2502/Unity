@@ -1,9 +1,5 @@
 using System.Collections.Generic;
 
-/// <summary>
-/// Чистый C# класс: хранит результаты бросков и рассчитывает сумму очков.
-/// Не является MonoBehaviour и не зависит от Unity UI или физики.
-/// </summary>
 public class BowlingScore
 {
     private readonly List<int> rolls = new List<int>(21);
@@ -33,8 +29,7 @@ public class BowlingScore
         {
             if (rollIndex >= rolls.Count)
                 break;
-
-            // Strike
+ 
             if (rolls[rollIndex] == 10)
             {
                 if (rollIndex + 2 < rolls.Count)
@@ -42,7 +37,8 @@ public class BowlingScore
 
                 rollIndex++;
             }
-            // Spare
+            
+            
             else if (rollIndex + 1 < rolls.Count
                 && rolls[rollIndex] + rolls[rollIndex + 1] == 10)
             {
@@ -51,7 +47,8 @@ public class BowlingScore
 
                 rollIndex += 2;
             }
-            // Обычный фрейм
+            
+            
             else
             {
                 if (rollIndex + 1 < rolls.Count)
