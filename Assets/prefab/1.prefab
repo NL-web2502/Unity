@@ -13,7 +13,7 @@ GameObject:
   - component: {fileID: 569783256942122309}
   - component: {fileID: 5363916705934124257}
   - component: {fileID: -7621133174081755751}
-  - component: {fileID: -2846777876756430075}
+  - component: {fileID: -378044374101906610}
   m_Layer: 0
   m_Name: 1
   m_TagString: Untagged
@@ -136,7 +136,7 @@ Rigidbody:
   m_Interpolate: 1
   m_Constraints: 0
   m_CollisionDetection: 2
---- !u!114 &-2846777876756430075
+--- !u!114 &-378044374101906610
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -148,3 +148,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 77c688f0888e7a045afb8b90dcabefb2, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  tiltThreshold: 0.7
+  moveThreshold: 0.3
+  fallenPinAngularDrag: 2

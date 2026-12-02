@@ -1,357 +1,431 @@
-using UnityEngine;
-using UnityEngine.UI;
-using UnityEngine.SceneManagement;
 using System.Collections.Generic;
-using TMPro;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Zenject;
 
 public class GameManager : MonoBehaviour
 {
-    public static GameManager Instance;
+    [Header("Ссылки на игровые объекты")]
+    [SerializeField] private Transform ballSpawnPoint;
+    [SerializeField] private GameObject ball;
+    [SerializeField] private List<Pin> pins = new List<Pin>();
 
-    [Header("Ссылки на объекты")]
-    public Transform ballSpawnPoint;
-    public GameObject ball;
-    public List<Pin> pins = new List<Pin>();
-    public TextMeshProUGUI scoreText;
-    public TextMeshProUGUI frameText;
-    public TextMeshProUGUI messageText;
-    public TextMeshProUGUI pinsText;
+    [Header("Звук падения кеглей")]
+    [SerializeField] private AudioSource pinFallAudio;
 
-    [Header("Настройки")]
-    public float ballStopThreshold = 0.15f;
-    public float stopDelay = 1.5f;
-    public float maxThrowTime = 8f;  
- 
-    private int[] rolls = new int[21]; 
-    private int currentRoll = 0;     
-    private int currentFrame = 1;   
-    private int pinsDownThisRoll = 0;   
-    private int pinsStandingAtRollStart = 10; 
+    [Header("Ожидание остановки")]
+    [SerializeField] private float ballStopThreshold = 0.15f;
+    [SerializeField] private float pinStopThreshold = 0.15f;
+    [SerializeField] private float stopDelay = 1.5f;
+    [SerializeField] private float maxThrowTime = 8f;
 
-    private Vector3 ballStartPosition;
-    private Quaternion ballStartRotation;
+    private BowlingScore bowlingScore;
+    private BowlingHUD hud;
+
     private Rigidbody ballRb;
     private BallController ballController;
+    private Vector3 ballStartPosition;
+    private Quaternion ballStartRotation;
 
-    private float stopTimer = 0f;
-    private float throwTimer = 0f;  
-    private bool waitingForStop = false;
-    private bool gameOver = false;
-    public bool isBallThrown = false;
+    private int currentFrame = 1;
+    private int rollsInFrame = 0;
+    private int pinsDownThisRoll = 0;
+    private int pinsStandingAtRollStart = 10;
 
-    void Awake()
+    private float stopTimer;
+    private float throwTimer;
+    private bool waitingForStop;
+    private bool gameOver;
+    private bool isBallThrown;
+    private bool pinFallSoundPlayed;
+
+    [Inject]
+    private void Construct(BowlingScore injectedScore, BowlingHUD injectedHUD)
     {
-        Instance = this;
+        bowlingScore = injectedScore;
+        hud = injectedHUD;
     }
 
-    void Start()
+    private void Start()
     {
-        if (ballSpawnPoint != null)
-            ballStartPosition = ballSpawnPoint.position;
-        else
-            ballStartPosition = ball.transform.position;
+        if (ball == null)
+        {
+            Debug.LogError("GameManager: назначьте объект Ball в Inspector.", this);
+            enabled = false;
+            return;
+        }
+
+        ballStartPosition = ballSpawnPoint != null
+            ? ballSpawnPoint.position
+            : ball.transform.position;
 
         ballStartRotation = ball.transform.rotation;
         ballRb = ball.GetComponent<Rigidbody>();
         ballController = ball.GetComponent<BallController>();
 
-        ResetFrame(true);
-        UpdateUI();
+        ResetGame();
     }
 
-    void Update()
-    { 
-        if (waitingForStop && !gameOver)
-        { 
-            if (ballRb.velocity.magnitude < ballStopThreshold &&
-                ballRb.angularVelocity.magnitude < ballStopThreshold)
-            {
-                stopTimer += Time.deltaTime;
-                if (stopTimer >= stopDelay)
-                {
-                    waitingForStop = false;
-                    stopTimer = 0f;
-                    throwTimer = 0f;
-                    OnBallStopped();
-                }
-            }
-            else
-            {
-                stopTimer = 0f;
-            }
- 
-            throwTimer += Time.deltaTime;
-            if (throwTimer > maxThrowTime) 
-            {
-                Debug.Log("Принудительный сброс.");
-                waitingForStop = false;
-                throwTimer = 0f;
-                OnBallStopped(); 
-            }
+    private void Update()
+    {
+        if (!waitingForStop || gameOver)
+            return;
+
+        throwTimer += Time.deltaTime;
+
+        if (throwTimer >= maxThrowTime)
+        {
+            Debug.LogWarning("Истекло максимальное время ожидания остановки. Бросок завершён.");
+            FinishThrow();
+            return;
+        }
+
+        if (AreBallAndPinsSettled())
+        {
+            stopTimer += Time.deltaTime;
+            if (stopTimer >= stopDelay)
+                FinishThrow();
+        }
+        else
+        {
+            stopTimer = 0f;
         }
     }
- 
+
     public void OnBallThrown()
     {
+        if (gameOver || waitingForStop)
+            return;
+
+        pinFallSoundPlayed = false;
+
         isBallThrown = true;
         waitingForStop = true;
         stopTimer = 0f;
         throwTimer = 0f;
     }
- 
-    public void PinKnockedDown()
+
+    public void SelectLightBall()
     {
-        pinsDownThisRoll++;
-        UpdateUI();
+        if (gameOver || waitingForStop || ballController == null)
+        return;
+
+         ballController.SetBallType(false);
     }
- 
-    private void OnBallStopped()
+
+    public void SelectHeavyBall()
     {
-        if (gameOver) return;
+         if (gameOver || waitingForStop || ballController == null)
+        return;
 
-        rolls[currentRoll] = pinsDownThisRoll;
-        currentRoll++;
+        ballController.SetBallType(true);
+    }
 
-        int pinsLeft = pinsStandingAtRollStart - pinsDownThisRoll;
- 
-        if (currentFrame < 10)
+    private bool AreBallAndPinsSettled()
+    {
+        if (ballRb != null && !IsBodySettled(ballRb, ballStopThreshold))
+            return false;
+
+        foreach (Pin pin in pins)
         {
-            if (pinsStandingAtRollStart == 10 && pinsDownThisRoll == 10)
-            { 
-                ShowMessage("STRIKE!");
-                NextFrame();
-            }
-            else if (pinsLeft == 0)
-            { 
-                ShowMessage("SPARE!");
-                NextFrame();
-            }
-            else if (pinsStandingAtRollStart == 10)
-            { 
-                pinsStandingAtRollStart = pinsLeft;
-                ResetBall();
-            }
-            else
-            { 
-                NextFrame();
-            }
-        } 
-        else
-        {
-            HandleTenthFrame();
+            if (pin != null && !pin.IsSettled(pinStopThreshold))
+                return false;
         }
 
-        UpdateUI();
-        CheckGameOver();
+        return true;
     }
 
-    private void HandleTenthFrame()
+    private bool IsBodySettled(Rigidbody body, float threshold)
     {
-        int rollIndexInFrame = currentRoll - GetTenthFrameStartIndex();
- 
-        if (rollIndexInFrame == 1)
+        if (body.IsSleeping())
+            return true;
+
+        float thresholdSquared = threshold * threshold;
+        return body.velocity.sqrMagnitude < thresholdSquared
+            && body.angularVelocity.sqrMagnitude < thresholdSquared;
+    }
+
+    public bool IsBallThrown()
+    {
+         return isBallThrown;
+    }
+
+    public void PlayPinFallSound()
+    {
+         if (pinFallSoundPlayed || pinFallAudio == null)
+        return;
+
+        pinFallSoundPlayed = true;
+        pinFallAudio.Play();
+    }
+
+    private void FinishThrow()
+    {
+        if (!waitingForStop || gameOver)
+            return;
+
+        waitingForStop = false;
+        stopTimer = 0f;
+        throwTimer = 0f;
+
+        int totalDownPins = CountDownPins();
+        int alreadyDownPins = 10 - pinsStandingAtRollStart;
+        pinsDownThisRoll = Mathf.Clamp(
+            totalDownPins - alreadyDownPins,
+            0,
+            pinsStandingAtRollStart
+        );
+
+        ProcessCompletedRoll();
+    }
+
+    private int CountDownPins()
+    {
+        int count = 0;
+        foreach (Pin pin in pins)
+        {
+            if (pin != null && pin.IsDown())
+                count++;
+        }
+        return count;
+    }
+
+    private void ProcessCompletedRoll()
+    {
+        if (gameOver)
+            return;
+
+        bowlingScore.AddRoll(pinsDownThisRoll);
+        rollsInFrame++;
+
+        if (currentFrame < 10)
+        {
+            if (rollsInFrame == 1 && pinsDownThisRoll == 10)
+            {
+                hud.ShowMessage("STRIKE!");
+                AdvanceFrame();
+            }
+            else if (rollsInFrame == 2 || pinsDownThisRoll == pinsStandingAtRollStart)
+            {
+                if (pinsDownThisRoll == pinsStandingAtRollStart)
+                    hud.ShowMessage("SPARE!");
+
+                AdvanceFrame();
+            }
+            else
+            {
+                pinsStandingAtRollStart -= pinsDownThisRoll;
+                ResetBallForNextRoll();
+            }
+        }
+        else
+        {
+            ProcessTenthFrame();
+        }
+
+        UpdateHUD();
+
+        if (gameOver)
+            hud.ShowGameOver(bowlingScore.Total());
+    }
+
+    private void ProcessTenthFrame()
+    {
+        int tenthStart = bowlingScore.GetTenthFrameStartIndex();
+
+        if (rollsInFrame == 1)
         {
             if (pinsDownThisRoll == 10)
             {
-                ShowMessage("STRIKE! 🎳"); 
-                NextFrame();
+                hud.ShowMessage("STRIKE!");
                 pinsStandingAtRollStart = 10;
+                ResetAllPins();
             }
             else
             {
                 pinsStandingAtRollStart = 10 - pinsDownThisRoll;
-                ResetBall();
             }
+
+            ResetBallForNextRoll();
+            return;
         }
-        else if (rollIndexInFrame == 2)
+
+        if (rollsInFrame == 2)
         {
-            int firstRoll = rolls[GetTenthFrameStartIndex()];
+            int firstRoll = bowlingScore.GetRoll(tenthStart);
 
             if (firstRoll == 10)
-            { 
+            {
                 if (pinsDownThisRoll == 10)
                 {
-                    ShowMessage("STRIKE!");
-                    NextFrame();
+                    hud.ShowMessage("STRIKE!");
                     pinsStandingAtRollStart = 10;
+                    ResetAllPins();
                 }
                 else
                 {
-                    pinsStandingAtRollStart = 10 - pinsDownThisRoll;
-                    ResetBall();
+                    pinsStandingAtRollStart -= pinsDownThisRoll;
                 }
+
+                ResetBallForNextRoll();
+                return;
             }
-            else if (firstRoll + pinsDownThisRoll == 10)
-            { 
-                ShowMessage("SPARE!");
-                ResetAllPins();
+
+            if (firstRoll + pinsDownThisRoll == 10)
+            {
+                hud.ShowMessage("SPARE!");
                 pinsStandingAtRollStart = 10;
+                ResetAllPins();
+                ResetBallForNextRoll();
+                return;
             }
-            else
-            { 
-                NextFrame();
-            }
-        } 
-        else if (rollIndexInFrame == 3)
-        {
-            ShowMessage("Бонусный бросок!");
-            gameOver = true;
+
+            EndGame();
+            return;
         }
+
+        EndGame();
     }
 
-    private int GetTenthFrameStartIndex()
-    { 
-        int frame = 1;
-        int index = 0;
-        while (frame < 10 && index < 21)
-        {
-            if (rolls[index] == 10)
-                index += 1;  
-            else
-                index += 2;  
-            frame++;
-        }
-        return index;
-    }
-
-    private void NextFrame()
+    private void AdvanceFrame()
     {
         currentFrame++;
+        rollsInFrame = 0;
         pinsStandingAtRollStart = 10;
         ResetAllPins();
-        ResetBall();
-        UpdateUI();
+        ResetBallForNextRoll();
     }
- 
-    public int CalculateScore()
+
+    private void ResetBallForNextRoll()
     {
-        int score = 0;
-        int rollIndex = 0;
+        isBallThrown = false;
 
-        for (int frame = 0; frame < 10; frame++)
+        if (ball != null)
         {
-            if (rollIndex >= rolls.Length) break;
-
-            if (rolls[rollIndex] == 10)
-            { 
-                if (rollIndex + 2 < rolls.Length)
-                    score += 10 + rolls[rollIndex + 1] + rolls[rollIndex + 2];
-                rollIndex += 1;
-            }
-            else if (rollIndex + 1 < rolls.Length &&
-                     rolls[rollIndex] + rolls[rollIndex + 1] == 10)
-            { 
-                if (rollIndex + 2 < rolls.Length)
-                    score += 10 + rolls[rollIndex + 2];
-                rollIndex += 2;
-            }
-            else
-            { 
-                if (rollIndex + 1 < rolls.Length)
-                    score += rolls[rollIndex] + rolls[rollIndex + 1];
-                rollIndex += 2;
-            }
+            ball.transform.position = ballStartPosition;
+            ball.transform.rotation = ballStartRotation;
         }
-        return score;
-    }
-  
-    public void ResetBall()
-    {
-        isBallThrown = false; 
 
-        if (ballRb != null)
-        {
-            ballRb.isKinematic = false;  
-            ballRb.velocity = Vector3.zero;
-            ballRb.angularVelocity = Vector3.zero;
-            ballRb.isKinematic = true;  
-        }
-        
-        ball.transform.position = ballStartPosition;
-        ball.transform.rotation = ballStartRotation;
-        pinsDownThisRoll = 0;
-        
         if (ballController != null)
             ballController.ResetForNewThrow();
+        
+        else if (ballRb != null)
+        {
+             ballRb.isKinematic = false;
+             ballRb.velocity = Vector3.zero;
+             ballRb.angularVelocity = Vector3.zero;
+             ballRb.isKinematic = true;
+             ballRb.Sleep();
+        }
+
+        pinsDownThisRoll = 0;
     }
 
     private void ResetAllPins()
     {
         foreach (Pin pin in pins)
-           {
-            pin.gameObject.SetActive(true); 
-            pin.ResetPin();
+        {
+            if (pin != null)
+            {
+                pin.gameObject.SetActive(true);
+                pin.ResetPin();
+            }
         }
+    }
+
+    private void EndGame()
+    {
+        gameOver = true;
+        waitingForStop = false;
+    }
+
+    private void UpdateHUD()
+    {
+        if (hud == null)
+            return;
+
+        hud.UpdateHUD(
+            bowlingScore.Total(),
+            currentFrame,
+            GetCurrentRollNumber(),
+            pinsDownThisRoll
+        );
+    }
+
+    private int GetCurrentRollNumber()
+    {
+        if (currentFrame > 10)
+            return 0;
+
+        return Mathf.Clamp(rollsInFrame + 1, 1, currentFrame == 10 ? 3 : 2);
+    }
+
+    public void ResetGame()
+    {
+        bowlingScore.Reset();
+        currentFrame = 1;
+        rollsInFrame = 0;
         pinsDownThisRoll = 0;
-    }
+        pinsStandingAtRollStart = 10;
+        stopTimer = 0f;
+        throwTimer = 0f;
+        waitingForStop = false;
+        gameOver = false;
+        isBallThrown = false;
 
-    public void ResetFrame(bool fullReset)
-    {
         ResetAllPins();
-        ResetBall();
-        if (fullReset)
-        {
-            rolls = new int[21];
-            currentRoll = 0;
-            currentFrame = 1;
-            pinsStandingAtRollStart = 10;
-            gameOver = false;
-        }
-        UpdateUI();
-    }
- 
-    private void UpdateUI()
-    {
-        if (scoreText != null)
-            scoreText.text = $"Счёт: {CalculateScore()}";
-        if (frameText != null)
-            frameText.text = $"Фрейм: {Mathf.Min(currentFrame, 10)}/10 | Бросок: {pinsDownThisRoll}";
-        if (pinsText != null)
-            pinsText.text = $"Сбито: {pinsDownThisRoll}"; 
-    }
+        ResetBallForNextRoll();
 
-    private void ShowMessage(string msg)
-    {
-        if (messageText != null)
+        if (pinFallAudio != null)
+            pinFallAudio.Stop();
+
+        if (hud != null)
         {
-            messageText.text = msg;
-            CancelInvoke(nameof(ClearMessage));
-            Invoke(nameof(ClearMessage), 2f);
+            hud.ClearMessage();
+            UpdateHUD();
         }
     }
 
-    private void ClearMessage()
+    private void LateUpdate()
     {
-        if (messageText != null) messageText.text = "";
-    }
-
-    private void CheckGameOver()
-    {
-        if (gameOver)
-        {
-            int finalScore = CalculateScore();
-            if (messageText != null)
-                messageText.text = $"ИГРА ОКОНЧЕНА! Счёт: {finalScore}\nНажмите R для новой игры";
-        }
-    }
-
-    void LateUpdate()
-    { 
         if (gameOver && Input.GetKeyDown(KeyCode.R))
         {
             SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
         }
- 
-        if (!gameOver && Input.GetKeyDown(KeyCode.R) && isBallThrown)
+        else if (!gameOver && isBallThrown && Input.GetKeyDown(KeyCode.R))
         {
             waitingForStop = false;
-            throwTimer = 0f;
-            ResetBall();
+            ResetGame();
         }
     }
 
     public bool IsGameOver()
     {
-        return gameOver; 
+        return gameOver;
+    }
+
+    public void ReturnBall()
+    { 
+         if (gameOver)
+        return;
+ 
+        waitingForStop = false;
+        stopTimer = 0f;
+        throwTimer = 0f;
+        isBallThrown = false;
+ 
+        pinsStandingAtRollStart = Mathf.Clamp
+        (
+            10 - CountDownPins(),
+            0,
+            10
+        );
+ 
+    ResetBallForNextRoll();
+ 
+    if (hud != null)
+        UpdateHUD();
+
+    Debug.Log("Мяч возвращён на исходную позицию. Счёт сохранён.");
     }
 }

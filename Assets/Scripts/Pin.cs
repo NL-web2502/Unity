@@ -1,51 +1,78 @@
 using UnityEngine;
+using Zenject;
 
+[RequireComponent(typeof(Rigidbody))]
+[RequireComponent(typeof(Collider))]
 public class Pin : MonoBehaviour
 {
+    [Header("Определение сбитой кегли")]
+    [SerializeField] private float tiltThreshold = 0.7f;
+    [SerializeField] private float moveThreshold = 0.3f;
+
+    [Header("Физика")]
+    [SerializeField] private float fallenPinAngularDrag = 2f;
+
     private Vector3 startPosition;
     private Quaternion startRotation;
     private Rigidbody rb;
-    private bool isKnockedDown = false;
-    private AudioSource pinAudio;  
+    private GameManager gameManager;
 
-    void Awake()
+    [Inject]
+    private void Construct(GameManager injectedGameManager)
+    {
+      gameManager = injectedGameManager;
+    }
+    
+    private void Awake()
     {
         startPosition = transform.position;
         startRotation = transform.rotation;
+
         rb = GetComponent<Rigidbody>();
-        pinAudio = GetComponent<AudioSource>(); 
+        rb.angularDrag = fallenPinAngularDrag;
     }
 
-    void Update()
+    public bool IsDown()
     {
-        if (GameManager.Instance == null || !GameManager.Instance.isBallThrown || isKnockedDown) 
-            return;
- 
-        bool tilted = Vector3.Dot(transform.up, Vector3.up) < 0.7f;
-        bool moved = Vector3.Distance(transform.position, startPosition) > 0.3f;
+        bool tilted = Vector3.Dot(transform.up, Vector3.up) < tiltThreshold;
+        bool moved = Vector3.Distance(transform.position, startPosition) > moveThreshold;
+        return tilted || moved;
+    }
 
-        if (tilted || moved)
-        {
-            isKnockedDown = true;
-            
-            GameManager.Instance.PinKnockedDown();
-  
-            if (pinAudio != null)
-                pinAudio.Play();
-        }
+    public bool IsSettled(float velocityThreshold)
+    {
+        if (rb == null || rb.IsSleeping())
+            return true;
+
+        float thresholdSquared = velocityThreshold * velocityThreshold;
+        return rb.velocity.sqrMagnitude < thresholdSquared
+            && rb.angularVelocity.sqrMagnitude < thresholdSquared;
     }
 
     public void ResetPin()
-    {
-        rb.isKinematic = false; 
+    { 
+         rb.isKinematic = false;
+ 
         rb.velocity = Vector3.zero;
         rb.angularVelocity = Vector3.zero;
-         
-        transform.position = startPosition;
+
+     
+        rb.isKinematic = true;
+
+   
+         transform.position = startPosition;
         transform.rotation = startRotation;
-         
-        rb.isKinematic = false; 
-        
-        isKnockedDown = false;
+
+    
+        rb.isKinematic = false;
+         rb.Sleep();
+    }
+
+    private void OnCollisionEnter(Collision collision)
+    {
+        if (gameManager == null || !gameManager.IsBallThrown())
+        return;
+
+         gameManager.PlayPinFallSound();
     }
 }

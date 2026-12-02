@@ -1,98 +1,121 @@
 using UnityEngine;
+using Zenject;
 
 [RequireComponent(typeof(Rigidbody))]
 public class BallController : MonoBehaviour
 {
-    [SerializeField] private float launchForce = 25f;  
-    [SerializeField] private Vector3 launchDirection = new Vector3(0, 0, 1);  
+    [Header("Бросок")]
+    [SerializeField] private float launchForce = 25f;
+    [SerializeField] private Vector3 launchDirection = new Vector3(0f, 0f, 1f);
 
-    [SerializeField] private float moveSpeed = 8f; 
-    [SerializeField] private float minX = -1.5f;   
-    [SerializeField] private float maxX = 1.5f;     
-    
+    [Header("Движение перед броском")]
+    [SerializeField] private float moveSpeed = 8f;
+    [SerializeField] private float minX = -1.5f;
+    [SerializeField] private float maxX = 1.5f;
+
+    [Header("Эффекты")]
+    [SerializeField] private GameObject hitEffectPrefab;
+
     private Rigidbody rb;
-    private bool canLaunch = true;
-    private Vector3 startPosition;
     private AudioSource ballAudio;
+    private GameManager gameManager;
+    private bool canLaunch = true;
 
-    public GameObject hitEffectPrefab;
+    [Inject]
+    private void Construct(GameManager injectedGameManager)
+    {
+        gameManager = injectedGameManager;
+    }
 
-    void Start()
+    private void Awake()
     {
         rb = GetComponent<Rigidbody>();
-        rb.isKinematic = true; 
-        startPosition = transform.position;
-        ballAudio = GetComponent<AudioSource>(); // Ищем аудио на мяче
+        ballAudio = GetComponent<AudioSource>();
     }
 
-    void Update()
-    { 
-        if (canLaunch && GameManager.Instance != null && !GameManager.Instance.IsGameOver())
-        {
-            float moveInput = Input.GetAxisRaw("Horizontal"); 
-            
-            if (moveInput != 0)
-            {
-                Debug.Log("Движение: " + moveInput);
-                Vector3 newPos = transform.position + Vector3.right * moveInput * moveSpeed * Time.deltaTime;
-                newPos.x = Mathf.Clamp(newPos.x, minX, maxX);
-                transform.position = newPos; 
-            }
-        }
-    }
-
-    void OnMouseDown()
+    private void Start()
     {
-        if (!canLaunch) return;
+        rb.isKinematic = true;
+    }
 
-        rb.isKinematic = false;  
-        rb.AddForce(launchDirection.normalized * launchForce, ForceMode.Impulse);  
+    private void Update()
+    {
+        if (!canLaunch || (gameManager != null && gameManager.IsGameOver()))
+            return;
+
+        float moveInput = Input.GetAxisRaw("Horizontal");
+        if (Mathf.Approximately(moveInput, 0f))
+            return;
+
+        Vector3 newPosition = transform.position
+            + Vector3.right * moveInput * moveSpeed * Time.deltaTime;
+
+        newPosition.x = Mathf.Clamp(newPosition.x, minX, maxX);
+        transform.position = newPosition;
+    }
+
+    private void OnMouseDown()
+    {
+        if (!canLaunch || gameManager == null || gameManager.IsGameOver())
+            return;
+
+        rb.isKinematic = false;
+        rb.AddForce(launchDirection.normalized * launchForce, ForceMode.Impulse);
         canLaunch = false;
 
-        // ИГРАЕМ ЗВУК БРОСКА ЗДЕСЬ
         if (ballAudio != null)
             ballAudio.Play();
 
-        if (GameManager.Instance != null)
-            GameManager.Instance.OnBallThrown();
+        gameManager.OnBallThrown();
     }
 
-    public void ResetForNewThrow()
+     public void ResetForNewThrow()
     {
-        if (rb == null) rb = GetComponent<Rigidbody>();
+         if (rb == null)
+        rb = GetComponent<Rigidbody>();
 
-        if (rb != null)
-        {
-            rb.isKinematic = false; 
-            rb.velocity = Vector3.zero;
-            rb.angularVelocity = Vector3.zero;
-            rb.isKinematic = true;
-        }
-        
+        rb.isKinematic = false;
+
+        rb.velocity = Vector3.zero;
+        rb.angularVelocity = Vector3.zero;
+
+        rb.isKinematic = true;
+        rb.Sleep();
+
+        if (ballAudio != null)
+        ballAudio.Stop();
+
         canLaunch = true;
     }
 
     public void SetBallType(bool isHeavy)
     {
+        if (rb == null)
+            rb = GetComponent<Rigidbody>();
+
         if (isHeavy)
         {
-            rb.mass = 8f;  
-            transform.localScale = new Vector3(1.2f, 1.2f, 1.2f);  
+            rb.mass = 8f;
+            transform.localScale = Vector3.one * 1.2f;
         }
         else
         {
-            rb.mass = 3f; 
-            transform.localScale = new Vector3(0.8f, 0.8f, 0.8f);  
+            rb.mass = 3f;
+            transform.localScale = Vector3.one * 0.8f;
         }
     }
 
-    void OnCollisionEnter(Collision collision)
-    { 
-        if (collision.gameObject.CompareTag("Pin") && hitEffectPrefab != null)
-        { 
-            ContactPoint contact = collision.contacts[0];
-            GameObject effect = Instantiate(hitEffectPrefab, contact.point, Quaternion.LookRotation(contact.normal));
-            Destroy(effect, 1f);  
-        }
+    private void OnCollisionEnter(Collision collision)
+    {
+        if (!collision.gameObject.CompareTag("Pin") || hitEffectPrefab == null)
+            return;
+
+        ContactPoint contact = collision.GetContact(0);
+        GameObject effect = Instantiate(
+            hitEffectPrefab,
+            contact.point,
+            Quaternion.LookRotation(contact.normal)
+        );
+        Destroy(effect, 1f);
     }
 }
